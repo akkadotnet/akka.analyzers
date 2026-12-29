@@ -31,154 +31,80 @@ public class MustNotUseAutomaticallyHandledMessagesInsideMessageExtractorAnalyze
         Guard.AssertIsNotNull(context);
         Guard.AssertIsNotNull(akkaContext);
 
-        context.RegisterSyntaxNodeAction(ctx =>
+        if (akkaContext.AkkaClusterSharding.IMessageExtractorType is { } extractor &&
+            extractor.GetMembers().Any(static m => m is IMethodSymbol { Name: "EntityMessage" or "EntityId" }))
         {
-            AnalyzeMethodDeclaration(ctx, akkaContext);
-        }, SyntaxKind.MethodDeclaration);
+            context.RegisterSyntaxNodeAction(ctx =>
+            {
+                var method = (MethodDeclarationSyntax)ctx.Node;
+                // A partial type can declare its base class or interfaces in another file.
+                if (method.Parent is TypeDeclarationSyntax { BaseList: null } type &&
+                    !type.Modifiers.Any(SyntaxKind.PartialKeyword))
+                    return;
+
+                var symbol = ctx.SemanticModel.GetDeclaredSymbol(method, ctx.CancellationToken);
+                if (symbol is null || !symbol.ContainingType.AllInterfaces.Contains(extractor, SymbolEqualityComparer.Default))
+                    return;
+
+                // Check every method of the extractor, including helpers, once per declaration.
+                AnalyzePatterns(method, ctx, akkaContext);
+            }, SyntaxKind.MethodDeclaration);
+        }
+
+        var factory = context.Compilation.GetTypeByMetadataName("Akka.Cluster.Sharding.HashCodeMessageExtractor");
+        if (factory is null)
+            return;
 
         context.RegisterSyntaxNodeAction(ctx =>
         {
-            var invocationExpr = (InvocationExpressionSyntax)ctx.Node;
-            if (invocationExpr.GetInvocationName() is not (null or "Create"))
+            var invocation = (InvocationExpressionSyntax)ctx.Node;
+            if (invocation.GetInvocationName() is not (null or "Create"))
                 return;
 
-            if (ctx.SemanticModel.GetSymbolInfo(invocationExpr, ctx.CancellationToken).Symbol is not IMethodSymbol methodSymbol)
-                return; // couldn't find the symbol, bail out quickly
-
-            var hashCodeMessageExtractorSymbol =
-                ctx.Compilation.GetTypeByMetadataName("Akka.Cluster.Sharding.HashCodeMessageExtractor");
-            if (hashCodeMessageExtractorSymbol == null)
-                return; // couldn't find the type
-
-            if (SymbolEqualityComparer.Default.Equals(methodSymbol.ContainingType, hashCodeMessageExtractorSymbol) &&
-                methodSymbol is { IsStatic: true, Name: "Create" })
+            var checkedFactory = false;
+            foreach (var argument in invocation.ArgumentList.Arguments)
             {
-                
-                // we are invoking the HashCodeMessageExtractor.Create method if we've made it this far
-                AnalyzeLambdaExpressions(invocationExpr.ArgumentList.Arguments, ctx, akkaContext);
+                if (argument.Expression is not LambdaExpressionSyntax lambda)
+                    continue;
+
+                if (!checkedFactory)
+                {
+                    if (ctx.SemanticModel.GetSymbolInfo(invocation, ctx.CancellationToken).Symbol is not
+                            IMethodSymbol { IsStatic: true, Name: "Create" } method ||
+                        !SymbolEqualityComparer.Default.Equals(method.ContainingType, factory))
+                        return;
+
+                    checkedFactory = true;
+                }
+
+                AnalyzePatterns(lambda, ctx, akkaContext);
             }
         }, SyntaxKind.InvocationExpression);
     }
 
-    private static void AnalyzeLambdaExpressions(SeparatedSyntaxList<ArgumentSyntax> argumentListArguments, SyntaxNodeAnalysisContext ctx, AkkaContext akkaContext)
+    private static void AnalyzePatterns(SyntaxNode root, SyntaxNodeAnalysisContext ctx, AkkaContext akkaContext)
     {
-        var forbiddenTypes = GetForbiddenTypes(akkaContext);
-        var reportedLocations = new HashSet<Location>();
-        
-        foreach (var argument in argumentListArguments)
+        var sharding = akkaContext.AkkaClusterSharding;
+        foreach (var node in root.DescendantNodes())
         {
-            // if the argument is a lambda expression, we need to analyze it
-            if (argument.Expression is LambdaExpressionSyntax lambdaExpression)
+            var type = node switch
             {
-                var descendantNodes = lambdaExpression.DescendantNodes();
-                
-                foreach (var node in descendantNodes)
-                {
-                    AnalyzeDeclaredVariableNodes(ctx, node, forbiddenTypes, reportedLocations);
-                }
-            }
-        }
-    }
+                DeclarationPatternSyntax pattern => pattern.Type,
+                BinaryExpressionSyntax { Right: TypeSyntax target } binary when binary.IsKind(SyntaxKind.AsExpression) => target,
+                _ => null
+            };
 
-    private static void AnalyzeMethodDeclaration(SyntaxNodeAnalysisContext ctx, AkkaContext akkaContext)
-    {
-        var methodDeclaration = (MethodDeclarationSyntax)ctx.Node;
-        var semanticModel = ctx.SemanticModel;
-        var methodSymbol = semanticModel.GetDeclaredSymbol(methodDeclaration);
+            if (type is null)
+                continue;
 
-        INamedTypeSymbol? messageExtractorSymbol = akkaContext.AkkaClusterSharding.IMessageExtractorType;
-
-        if (methodSymbol == null || messageExtractorSymbol == null)
-            return;
-
-        var containingTypeIsMessageExtractor = methodSymbol.ContainingType.AllInterfaces.Any(i =>
-            SymbolEqualityComparer.Default.Equals(i, messageExtractorSymbol));
-
-        if (!containingTypeIsMessageExtractor)
-            return;
-
-        var messageExtractorMethods = messageExtractorSymbol.GetMembers()
-            .OfType<IMethodSymbol>()
-            .Where(m => m.Name is "EntityMessage" or "EntityId")
-            .ToArray();
-
-        INamedTypeSymbol?[] forbiddenTypes = GetForbiddenTypes(akkaContext);
-
-        var reportedLocations = new HashSet<Location>();
-
-        // we know for sure that we are inside a message extractor now
-        foreach (var interfaceMember in methodSymbol.ContainingType.AllInterfaces.SelectMany(i =>
-                     i.GetMembers().OfType<IMethodSymbol>()))
-        {
-            foreach (var extractorMethod in messageExtractorMethods)
+            var symbol = ctx.SemanticModel.GetTypeInfo(type, ctx.CancellationToken).Type;
+            if (SymbolEqualityComparer.Default.Equals(symbol, sharding.StartEntityType) ||
+                SymbolEqualityComparer.Default.Equals(symbol, sharding.ShardEnvelopeType))
             {
-                if (SymbolEqualityComparer.Default.Equals(interfaceMember, extractorMethod))
-                {
-                    // Retrieve all the descendant nodes of the method that are expressions
-                    var descendantNodes = methodDeclaration.DescendantNodes();
-
-                    foreach (var node in descendantNodes)
-                    {
-                        AnalyzeDeclaredVariableNodes(ctx, node, forbiddenTypes, reportedLocations);
-                    }
-                }
+                ctx.ReportDiagnostic(Diagnostic.Create(
+                    RuleDescriptors.Ak2001DoNotUseAutomaticallyHandledMessagesInShardMessageExtractor,
+                    node.GetLocation()));
             }
-        }
-    }
-
-    private static INamedTypeSymbol?[] GetForbiddenTypes(AkkaContext akkaContext)
-    {
-        var forbiddenTypes = new[]
-            { akkaContext.AkkaClusterSharding.StartEntityType, akkaContext.AkkaClusterSharding.ShardEnvelopeType };
-        return forbiddenTypes;
-    }
-
-    private static void AnalyzeDeclaredVariableNodes(SyntaxNodeAnalysisContext ctx, SyntaxNode node,
-        INamedTypeSymbol?[] forbiddenTypes, HashSet<Location> reportedLocations)
-    {
-        var semanticModel = ctx.SemanticModel;
-        switch (node)
-        {
-            case DeclarationPatternSyntax declarationPatternSyntax:
-            {
-                // get the symbol for the declarationPatternSyntax.Type
-                var variableType = semanticModel.GetTypeInfo(declarationPatternSyntax.Type).Type;
-
-                if (forbiddenTypes.Any(t => SymbolEqualityComparer.Default.Equals(t, variableType)))
-                {
-                    var location = declarationPatternSyntax.GetLocation();
-
-                    // duplicate
-                    if (reportedLocations.Contains(location))
-                        break;
-                    var diagnostic = Diagnostic.Create(
-                        RuleDescriptors
-                            .Ak2001DoNotUseAutomaticallyHandledMessagesInShardMessageExtractor,
-                        location);
-                    ctx.ReportDiagnostic(diagnostic);
-                    reportedLocations.Add(location);
-                }
-
-                break;
-            }
-            
-            case BinaryExpressionSyntax binaryExpressionSyntax when binaryExpressionSyntax.IsKind(SyntaxKind.AsExpression) && binaryExpressionSyntax.Right is TypeSyntax typeSyntax:
-                var typeSymbol = semanticModel.GetTypeInfo(typeSyntax).Type;
-                if (forbiddenTypes.Any(t => SymbolEqualityComparer.Default.Equals(t, typeSymbol)))
-                {
-                    var location = binaryExpressionSyntax.GetLocation();
-
-                    // duplicate
-                    if (reportedLocations.Contains(location))
-                        break;
-                    var diagnostic = Diagnostic.Create(
-                        RuleDescriptors
-                            .Ak2001DoNotUseAutomaticallyHandledMessagesInShardMessageExtractor,
-                        location);
-                    ctx.ReportDiagnostic(diagnostic);
-                    reportedLocations.Add(location);
-                }
-                break;
         }
     }
 }

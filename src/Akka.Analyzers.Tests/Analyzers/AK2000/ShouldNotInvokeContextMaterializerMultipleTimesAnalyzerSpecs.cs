@@ -11,6 +11,33 @@ namespace Akka.Analyzers.Tests.Analyzers.AK2000;
 
 public class ShouldNotInvokeContextMaterializerMultipleTimesAnalyzerSpecs
 {
+    [Fact]
+    public Task Should_CountOnlyContextMaterializers_When_ActorInheritsIndirectly()
+    {
+        const string source = """
+            using Akka.Actor;
+            using Akka.Streams;
+
+            abstract class Parent : ReceiveActor { }
+            abstract class Middle : Parent { }
+            sealed class Child : Middle
+            {
+                private void Materializer() { }
+
+                public Child()
+                {
+                    Materializer();
+                    Context.System.Materializer();
+                    Context.@Materializer();
+                    System.Console.WriteLine("unrelated");
+                    {|#0:((ActorMaterializerExtensions.Materializer))(Context)|};
+                }
+            }
+            """;
+
+        return Verify.VerifyAnalyzer(source, Verify.Diagnostic().WithLocation(0));
+    }
+
     public static readonly TheoryData<string> SuccessCases = new()
 	{
         // Using ActorSystem.Materializer from a non-actor class should not trigger any warnings

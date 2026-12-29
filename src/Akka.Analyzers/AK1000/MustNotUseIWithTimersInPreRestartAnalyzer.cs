@@ -4,7 +4,6 @@
 //  </copyright>
 // -----------------------------------------------------------------------
 
-using System.Collections.Immutable;
 using Akka.Analyzers.Context;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -27,8 +26,11 @@ public class MustNotUseIWithTimersInPreRestartAnalyzer(): AkkaDiagnosticAnalyzer
             if (invocationExpr.GetInvocationName() is not (null or "StartPeriodicTimer" or "StartSingleTimer"))
                 return;
 
-            var semanticModel = ctx.SemanticModel;
+            var methodDeclaration = invocationExpr.FirstAncestorOrSelf<MethodDeclarationSyntax>();
+            if (methodDeclaration is null || methodDeclaration.Identifier.ValueText is not ("PreRestart" or "AroundPreRestart"))
+                return;
 
+            var semanticModel = ctx.SemanticModel;
             if (semanticModel.GetSymbolInfo(invocationExpr, ctx.CancellationToken).Symbol is not IMethodSymbol methodInvocationSymbol)
                 return;
             
@@ -38,19 +40,12 @@ public class MustNotUseIWithTimersInPreRestartAnalyzer(): AkkaDiagnosticAnalyzer
                 !methodInvocationSymbol.MatchesAny(iWithTimers.StartSingleTimer))
                 return;
             
-            // Grab the enclosing method declaration
-            var methodDeclaration = invocationExpr.FirstAncestorOrSelf<MethodDeclarationSyntax>();
-            if (methodDeclaration is null)
-                return;
-
-            var methodDeclarationSymbol = semanticModel.GetDeclaredSymbol(methodDeclaration);
-            if(methodDeclarationSymbol is null)
-                return;
-            
-            // Method declaration must be `ActorBase.PreRestart()` or `ActorBase.AroundPreRestart()`
+            var methodDeclarationSymbol = semanticModel.GetDeclaredSymbol(methodDeclaration, ctx.CancellationToken);
             var actorBase = akkaContext.AkkaCore.Actor.ActorBase;
-            var refMethods = new[] { actorBase.PreRestart!, actorBase.AroundPreRestart! }.ToImmutableArray();
-            if (!methodDeclarationSymbol.OverridesAny(refMethods))
+            var restartMethod = methodDeclaration.Identifier.ValueText == "PreRestart"
+                ? actorBase.PreRestart
+                : actorBase.AroundPreRestart;
+            if (methodDeclarationSymbol is null || restartMethod is null || !methodDeclarationSymbol.Overrides(restartMethod))
                 return;
 
             var diagnostic = Diagnostic.Create(

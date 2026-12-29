@@ -21,35 +21,30 @@ public sealed class ShouldNotInvokeContextMaterializerMultipleTimesAnalyzer()
         Guard.AssertIsNotNull(context);
         Guard.AssertIsNotNull(akkaContext);
 
+        if (!akkaContext.HasAkkaStreamsInstalled ||
+            akkaContext.AkkaCore.Actor.ActorBaseType is not { } actorBaseType ||
+            akkaContext.AkkaCore.Actor.IActorContextType is not { } actorContextType ||
+            akkaContext.AkkaStreams.ActorMaterializerExtensions is not { } materializerExtensions)
+            return;
+
         context.RegisterSyntaxNodeAction(ctx =>
         {
-            // No need to check if Akka.Streams is not installed
-            if (!akkaContext.HasAkkaStreamsInstalled || 
-                akkaContext.AkkaCore.Actor.ActorBaseType is null ||
-                akkaContext.AkkaStreams.ActorMaterializerExtensions is null)
-                return;
-            
             var classDeclaration = (ClassDeclarationSyntax)ctx.Node;
+            var classSymbol = ctx.SemanticModel.GetDeclaredSymbol(classDeclaration, ctx.CancellationToken);
+            if (classSymbol is null || !classSymbol.IsDerivedOrImplements(actorBaseType))
+                return;
 
-            // Obtain the symbol for the class declaration.
-            var classSymbol = ctx.SemanticModel.GetDeclaredSymbol(classDeclaration);
-            if (classSymbol is null)
-                return;
-            
-            // Check if the class (or one of its base types) is Akka.Actor.ActorBase.
-            if(!classSymbol.IsDerivedOrImplements(akkaContext.AkkaCore.Actor.ActorBaseType))
-                return;
-            
-            var materializerMethod = akkaContext.AkkaStreams.ActorMaterializerExtensions.Materializer;
-            var iActorContextType = akkaContext.AkkaCore.Actor.IActorContextType;
-            var actorMaterializerExtensionsType = akkaContext.AkkaStreams.ActorMaterializerExtensionsType;
-            
-            // Search for all invocation expressions within the class declaration.
             var materializerInvocationCount = 0;
-            var invocations = classDeclaration.DescendantNodes().OfType<InvocationExpressionSyntax>();
-            foreach (var invocation in invocations)
+            foreach (var node in classDeclaration.DescendantNodes())
             {
-                var symbolInfo = ctx.SemanticModel.GetSymbolInfo(invocation);
+                if (node is not InvocationExpressionSyntax invocation)
+                    continue;
+
+                ctx.CancellationToken.ThrowIfCancellationRequested();
+                if (invocation.GetInvocationName() is not (null or "Materializer"))
+                    continue;
+
+                var symbolInfo = ctx.SemanticModel.GetSymbolInfo(invocation, ctx.CancellationToken);
                 if (symbolInfo.Symbol is not IMethodSymbol methodSymbol)
                     continue;
 
@@ -65,7 +60,7 @@ public sealed class ShouldNotInvokeContextMaterializerMultipleTimesAnalyzer()
                 
                 // Check if this invocation is for the extension method Materializer()
                 // defined in Akka.Streams.ActorMaterializerExtensions.
-                if (!ReferenceEquals(methodSymbol, materializerMethod))
+                if (!ReferenceEquals(methodSymbol, materializerExtensions.Materializer))
                     continue;
 
                 ITypeSymbol? receiverType;
@@ -74,7 +69,7 @@ public sealed class ShouldNotInvokeContextMaterializerMultipleTimesAnalyzer()
                 {
                     // In static form, the first argument is the "this" parameter and the "receiver".
                     var firstArg = invocation.ArgumentList.Arguments[0];
-                    receiverType = ctx.SemanticModel.GetTypeInfo(firstArg.Expression).Type;
+                    receiverType = ctx.SemanticModel.GetTypeInfo(firstArg.Expression, ctx.CancellationToken).Type;
                 }
                 else
                 {
@@ -82,7 +77,7 @@ public sealed class ShouldNotInvokeContextMaterializerMultipleTimesAnalyzer()
                     if (invocation.Expression is not MemberAccessExpressionSyntax memberAccess)
                         continue;
 
-                    receiverType = ctx.SemanticModel.GetTypeInfo(memberAccess.Expression).Type;
+                    receiverType = ctx.SemanticModel.GetTypeInfo(memberAccess.Expression, ctx.CancellationToken).Type;
                 }
                 
                 // If no receiver type could be determined, skip.
@@ -91,7 +86,7 @@ public sealed class ShouldNotInvokeContextMaterializerMultipleTimesAnalyzer()
 
                 // If receiver type is not IActorContext, skip.
                 // Only IActorContext (ActorCell and its brethren) is problematic
-                if (!receiverType.IsDerivedOrImplements(iActorContextType!))
+                if (!receiverType.IsDerivedOrImplements(actorContextType))
                     continue;
                 
                 materializerInvocationCount++;

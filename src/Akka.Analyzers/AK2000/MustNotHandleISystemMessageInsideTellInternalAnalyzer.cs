@@ -28,8 +28,11 @@ public class MustNotHandleISystemMessageInsideTellInternalAnalyzer()
         void AnalyzeMethod(SyntaxNodeAnalysisContext ctx)
         {
             var methodDecl = (MethodDeclarationSyntax)ctx.Node;
+            if (methodDecl.Identifier.ValueText != "TellInternal")
+                return;
+
             var semanticModel = ctx.SemanticModel;
-            var methodSymbol = semanticModel.GetDeclaredSymbol(methodDecl);
+            var methodSymbol = semanticModel.GetDeclaredSymbol(methodDecl, ctx.CancellationToken);
             if (methodSymbol is null)
                 return;
             
@@ -47,7 +50,7 @@ public class MustNotHandleISystemMessageInsideTellInternalAnalyzer()
 
             // Use the existing IsDerivedOrImplements extension for type hierarchy
             // Check all operations in the method body
-            var operation = semanticModel.GetOperation(methodDecl);
+            var operation = semanticModel.GetOperation(methodDecl, ctx.CancellationToken);
             if (operation == null)
                 return;
 

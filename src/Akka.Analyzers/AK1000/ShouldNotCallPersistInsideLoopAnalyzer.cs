@@ -29,6 +29,10 @@ public class ShouldNotCallPersistInsideLoopAnalyzer(): AkkaDiagnosticAnalyzer(Ru
             if (invocationExpression.GetInvocationName() is not (null or "Persist" or "PersistAsync"))
                 return;
 
+            var loop = FindEnclosingLoop(invocationExpression);
+            if (loop is null)
+                return;
+
             if (ctx.SemanticModel.GetSymbolInfo(invocationExpression.Expression, ctx.CancellationToken).Symbol is not IMethodSymbol methodInvocationSymbol)
                 return;
 
@@ -37,25 +41,27 @@ public class ShouldNotCallPersistInsideLoopAnalyzer(): AkkaDiagnosticAnalyzer(Ru
                 !methodInvocationSymbol.MatchesAny(eventsourced.PersistAsync))
                 return;
 
-            // Traverse up the parent nodes to see if any of them are loops
-            var parent = invocationExpression.Parent;
-            while (parent != null)
+            // Preserve one report per enclosing loop, including nested loops.
+            var methodName = methodInvocationSymbol.Name;
+            var replacementName = methodName == "PersistAsync" ? "PersistAllAsync" : "PersistAll";
+            while (loop != null)
             {
-                if (parent is ForStatementSyntax or WhileStatementSyntax or DoStatementSyntax or ForEachStatementSyntax)
-                {
-                    // If found, report a diagnostic
-                    var methodName = methodInvocationSymbol.Name;
-                    var replacementName = methodName.EndsWith("Async", StringComparison.InvariantCulture) 
-                        ? "PersistAllAsync" : "PersistAll";
-                    var diagnostic = Diagnostic.Create(
-                        descriptor: RuleDescriptors.Ak1006ShouldNotUsePersistInsideLoop, 
-                        location: invocationExpression.GetLocation(),
-                        methodName,
-                        replacementName);
-                    ctx.ReportDiagnostic(diagnostic);
-                }
-                parent = parent.Parent;
+                ctx.ReportDiagnostic(Diagnostic.Create(
+                    RuleDescriptors.Ak1006ShouldNotUsePersistInsideLoop,
+                    invocationExpression.GetLocation(), methodName, replacementName));
+                loop = FindEnclosingLoop(loop);
             }
         }, SyntaxKind.InvocationExpression);
+    }
+
+    private static SyntaxNode? FindEnclosingLoop(SyntaxNode node)
+    {
+        for (var parent = node.Parent; parent != null; parent = parent.Parent)
+        {
+            if (parent is ForStatementSyntax or WhileStatementSyntax or DoStatementSyntax or ForEachStatementSyntax)
+                return parent;
+        }
+
+        return null;
     }
 }
