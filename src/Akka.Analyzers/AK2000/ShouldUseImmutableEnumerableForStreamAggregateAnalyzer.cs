@@ -158,6 +158,19 @@ public class ShouldUseImmutableEnumerableForStreamAggregateAnalyzer()
         if (typeSymbol.SpecialType == SpecialType.System_String)
             return true;
 
+        // Allow Akka.IO.ByteString, which is immutable but implements IEnumerable<byte>
+        if (typeSymbol is
+            {
+                Name: "ByteString",
+                ContainingNamespace:
+                {
+                    Name: "IO",
+                    ContainingNamespace.Name: "Akka",
+                    ContainingNamespace.ContainingNamespace.IsGlobalNamespace: true
+                }
+            })
+            return true;
+
         // Allow IImmutable* interfaces from System.Collections.Immutable
         if (typeSymbol is INamedTypeSymbol namedType &&
             namedType.Name.StartsWith("IImmutable", StringComparison.Ordinal) &&

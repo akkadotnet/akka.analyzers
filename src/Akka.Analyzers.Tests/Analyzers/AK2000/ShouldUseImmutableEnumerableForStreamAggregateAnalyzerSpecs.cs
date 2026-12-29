@@ -53,6 +53,29 @@ public class ShouldUseImmutableEnumerableForStreamAggregateAnalyzerSpecs
         return Verify.VerifyAnalyzer(source, Verify.Diagnostic().WithLocation(0), Verify.Diagnostic().WithLocation(1));
     }
 
+    [Fact]
+    public Task Should_AllowByteString_When_AggregatingBytes()
+    {
+        const string source = """
+            using System.Collections.Generic;
+            using Akka.IO;
+            using Akka.Streams;
+            using Akka.Streams.Dsl;
+
+            class Example
+            {
+                void Run(IMaterializer materializer)
+                {
+                    var source = Source.Single(ByteString.Empty);
+                    source.RunAggregate(ByteString.Empty, (acc, bytes) => acc + bytes, materializer);
+                    {|#0:source.RunAggregate(new List<ByteString>(), (acc, bytes) => acc, materializer)|};
+                }
+            }
+            """;
+
+        return Verify.VerifyAnalyzer(source, Verify.Diagnostic().WithLocation(0));
+    }
+
     public static IEnumerable<object[]> SuccessCases => new[]
     {
         new object[]
