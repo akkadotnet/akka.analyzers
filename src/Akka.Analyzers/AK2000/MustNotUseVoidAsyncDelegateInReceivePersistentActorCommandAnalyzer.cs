@@ -21,20 +21,25 @@ public class MustNotUseVoidAsyncDelegateInReceivePersistentActorCommandAnalyzer(
         Guard.AssertIsNotNull(context);
         Guard.AssertIsNotNull(akkaContext);
 
+        if (!akkaContext.HasAkkaPersistenceInstalled)
+            return;
+
         context.RegisterSyntaxNodeAction(ctx =>
         {
             var inv = (InvocationExpressionSyntax)ctx.Node;
-            if(ctx.SemanticModel.GetSymbolInfo(inv.Expression).Symbol is not IMethodSymbol method)
+            if (inv.GetInvocationName() is not (null or "Command"))
+                return;
+
+            if (ctx.SemanticModel.GetSymbolInfo(inv.Expression, ctx.CancellationToken).Symbol is not IMethodSymbol method)
                 return;
 
             if (method.IsGenericMethod)
                 method = method.OriginalDefinition;
             
-            var compilation = context.Compilation;
-            if (!akkaContext.AkkaPersistence.ReceivePersistentActor.Command.Any(m => SymbolEqualityComparer.Default.Equals(method, m)))
+            if (!akkaContext.AkkaPersistence.ReceivePersistentActor.Command.Contains(method, SymbolEqualityComparer.Default))
                 return;
             
-            var actionSymbol = compilation.GetTypeByMetadataName("System.Action`1");
+            var actionSymbol = ctx.Compilation.GetTypeByMetadataName("System.Action`1");
             
             var index = 0;
             foreach (var p in method.Parameters)
@@ -62,7 +67,7 @@ public class MustNotUseVoidAsyncDelegateInReceivePersistentActorCommandAnalyzer(
                 return;
             }
             // method‐group: look up symbol
-            if (ctx.SemanticModel.GetSymbolInfo(argExpr).Symbol is IMethodSymbol { IsAsync: true, ReturnsVoid: true })
+            if (ctx.SemanticModel.GetSymbolInfo(argExpr, ctx.CancellationToken).Symbol is IMethodSymbol { IsAsync: true, ReturnsVoid: true })
             {
                 ctx.ReportDiagnostic(Diagnostic.Create(RuleDescriptors.Ak2005MustNotUseVoidAsyncDelegateInReceivePersistentActorCommand, argExpr.GetLocation()));
             }

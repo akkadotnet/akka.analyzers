@@ -39,12 +39,14 @@ public class MustNotUseAutomaticallyHandledMessagesInsideMessageExtractorAnalyze
         context.RegisterSyntaxNodeAction(ctx =>
         {
             var invocationExpr = (InvocationExpressionSyntax)ctx.Node;
-            var semanticModel = ctx.SemanticModel;
-            if (semanticModel.GetSymbolInfo(invocationExpr).Symbol is not IMethodSymbol methodSymbol)
+            if (invocationExpr.GetInvocationName() is not (null or "Create"))
+                return;
+
+            if (ctx.SemanticModel.GetSymbolInfo(invocationExpr, ctx.CancellationToken).Symbol is not IMethodSymbol methodSymbol)
                 return; // couldn't find the symbol, bail out quickly
 
             var hashCodeMessageExtractorSymbol =
-                context.Compilation.GetTypeByMetadataName("Akka.Cluster.Sharding.HashCodeMessageExtractor");
+                ctx.Compilation.GetTypeByMetadataName("Akka.Cluster.Sharding.HashCodeMessageExtractor");
             if (hashCodeMessageExtractorSymbol == null)
                 return; // couldn't find the type
 

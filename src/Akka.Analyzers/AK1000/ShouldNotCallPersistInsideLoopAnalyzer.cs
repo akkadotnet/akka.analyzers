@@ -20,25 +20,21 @@ public class ShouldNotCallPersistInsideLoopAnalyzer(): AkkaDiagnosticAnalyzer(Ru
         Guard.AssertIsNotNull(context);
         Guard.AssertIsNotNull(akkaContext);
         
+        if (!akkaContext.HasAkkaPersistenceInstalled)
+            return;
+
         context.RegisterSyntaxNodeAction(ctx =>
         {
-            // No need to check if Akka.Persistence is not installed
-            if (!akkaContext.HasAkkaPersistenceInstalled)
-                return;
-            
             var invocationExpression = (InvocationExpressionSyntax)ctx.Node;
-            var semanticModel = ctx.SemanticModel;
-            
-            // Get the member symbol from the invocation expression
-            if(semanticModel.GetSymbolInfo(invocationExpression.Expression).Symbol is not IMethodSymbol methodInvocationSymbol)
+            if (invocationExpression.GetInvocationName() is not (null or "Persist" or "PersistAsync"))
                 return;
-        
-            var persistenceContext = akkaContext.AkkaPersistence;
-            
-            // Check if the method name is `Persist` or `PersistAsync`
-            var eventsourcedContext = persistenceContext.Eventsourced;
-            var refMethods = eventsourcedContext.Persist.AddRange(eventsourcedContext.PersistAsync);
-            if (!methodInvocationSymbol.MatchesAny(refMethods))
+
+            if (ctx.SemanticModel.GetSymbolInfo(invocationExpression.Expression, ctx.CancellationToken).Symbol is not IMethodSymbol methodInvocationSymbol)
+                return;
+
+            var eventsourced = akkaContext.AkkaPersistence.Eventsourced;
+            if (!methodInvocationSymbol.MatchesAny(eventsourced.Persist) &&
+                !methodInvocationSymbol.MatchesAny(eventsourced.PersistAsync))
                 return;
 
             // Traverse up the parent nodes to see if any of them are loops

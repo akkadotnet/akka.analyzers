@@ -15,6 +15,28 @@ namespace Akka.Analyzers;
 
 internal static class CodeAnalysisExtensions
 {
+    // Only reject known non-matches. Other call forms (e.g. parenthesized
+    // method groups) still need semantic analysis.
+    public static string? GetInvocationName(this InvocationExpressionSyntax invocation)
+        => invocation.Expression switch
+        {
+            SimpleNameSyntax name => name.Identifier.ValueText,
+            MemberAccessExpressionSyntax access => access.Name.Identifier.ValueText,
+            MemberBindingExpressionSyntax binding => binding.Name.Identifier.ValueText,
+            _ => null
+        };
+
+    public static bool ContainsReference<T>(this ImmutableArray<T> symbols, T symbol) where T : class, ISymbol
+    {
+        foreach (var candidate in symbols)
+        {
+            if (ReferenceEquals(candidate, symbol))
+                return true;
+        }
+
+        return false;
+    }
+
     // public static bool IsInsidePropsCreateMethod(this IOperation operation,
     //     AkkaContext akkaContext)
     // {
@@ -84,7 +106,9 @@ internal static class CodeAnalysisExtensions
         SemanticModel semanticModel,
         IAkkaCoreContext akkaContext)
     {
-        // Get the method symbol from the invocation expression
+        if (invocationExpression.GetInvocationName() is not (null or "ReceiveAsync" or "ReceiveAnyAsync"))
+            return false;
+
         if (semanticModel.GetSymbolInfo(invocationExpression).Symbol is not IMethodSymbol methodSymbol)
             return false;
         return methodSymbol.IsReceiveAsyncInvocation(akkaContext);
@@ -101,8 +125,8 @@ internal static class CodeAnalysisExtensions
             from = from.ConstructedFrom;
         
         // Check if the method name is `ReceiveAsync` or `ReceiveAnyAsync` and it is defined inside the ReceiveActor class
-        var refSymbols = akkaContext.Actor.ReceiveActor.ReceiveAsync.AddRange(akkaContext.Actor.ReceiveActor.ReceiveAnyAsync);
-        return refSymbols.Any(s => ReferenceEquals(from, s));
+        var receiveActor = akkaContext.Actor.ReceiveActor;
+        return receiveActor.ReceiveAsync.ContainsReference(from) || receiveActor.ReceiveAnyAsync.ContainsReference(from);
     }
     
     public static bool IsAccessingActorSelf(

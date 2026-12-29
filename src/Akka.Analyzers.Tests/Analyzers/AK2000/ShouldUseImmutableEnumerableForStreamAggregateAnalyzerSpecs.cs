@@ -21,6 +21,23 @@ public class ShouldUseImmutableEnumerableForStreamAggregateAnalyzerSpecs
 
     public static IEnumerable<object[]> SuccessCases => new[]
     {
+        new object[]
+        {
+            """
+            using Akka.Actor;
+            using Akka.Streams;
+            using Akka.Streams.Dsl;
+            using System.Collections.Immutable;
+
+            public class TestClass
+            {
+                public void Aggregate(ActorSystem sys, IImmutableList<int> seed)
+                {
+                    Source.Single(1).RunAggregate(seed, (acc, item) => acc.Add(item), sys.Materializer());
+                }
+            }
+            """
+        },
         // 01
         // Should not report diagnostic: using ImmutableList as zero parameter
         new object[]{

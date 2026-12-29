@@ -23,7 +23,7 @@ public interface IAkkaPersistenceContext
 
 public sealed class EmptyPersistenceContext : IAkkaPersistenceContext
 {
-    public static EmptyPersistenceContext Instance => new();
+    public static EmptyPersistenceContext Instance { get; } = new();
 
     private EmptyPersistenceContext()
     {

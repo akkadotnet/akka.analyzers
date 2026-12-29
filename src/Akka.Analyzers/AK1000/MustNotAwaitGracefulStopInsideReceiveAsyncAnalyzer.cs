@@ -4,9 +4,7 @@
 //  </copyright>
 // -----------------------------------------------------------------------
 
-using System.Runtime.CompilerServices;
 using Akka.Analyzers.Context;
-using Akka.Analyzers.Context.Core;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -25,11 +23,15 @@ public class MustNotAwaitGracefulStopInsideReceiveAsyncAnalyzer()
 
         context.RegisterSyntaxNodeAction(ctx =>
         {
-            var invocationExpr = (InvocationExpressionSyntax)ctx.Node;
+            var awaitExpression = (AwaitExpressionSyntax)ctx.Node;
+            if (awaitExpression.Expression is not InvocationExpressionSyntax invocationExpr ||
+                invocationExpr.GetInvocationName() is not (null or "GracefulStop"))
+                return;
+
             var semanticModel = ctx.SemanticModel;
             var akkaCore = akkaContext.AkkaCore;
             
-            if(semanticModel.GetSymbolInfo(invocationExpr.Expression).Symbol is not IMethodSymbol methodSymbol)
+            if (semanticModel.GetSymbolInfo(invocationExpr.Expression, ctx.CancellationToken).Symbol is not IMethodSymbol methodSymbol)
                 return;
             
             // Unfold reduced extension method to its original method
@@ -37,23 +39,19 @@ public class MustNotAwaitGracefulStopInsideReceiveAsyncAnalyzer()
             
             // Method must be one of the GracefulStop() extension methods
             var refSymbols = akkaCore.Actor.GracefulStopSupportSupport.GracefulStop;
-            if(!refSymbols.Any(s => ReferenceEquals(methodSymbol, s)))
-                return;
-            
-            // Check 1: GracefulStop() should not be awaited
-            if (invocationExpr.Parent is not AwaitExpressionSyntax awaitExpression)
+            if (!refSymbols.ContainsReference(methodSymbol))
                 return;
 
-            // Check 2: Ensure called within ReceiveAsync<T> or ReceiveAnyAsync lambda expression
+            // Ensure called within ReceiveAsync<T> or ReceiveAnyAsync lambda expression
             if (!invocationExpr.IsInsideReceiveAsyncLambda(semanticModel, akkaCore))
                 return;
 
-            // Check 3: Ensure method is accessing ActorBase.Self or ActorContext.Self
+            // Ensure method is accessing ActorBase.Self or ActorContext.Self
             if(!invocationExpr.IsAccessingActorSelf(semanticModel, akkaCore))
                return;
             
             var diagnostic = Diagnostic.Create(RuleDescriptors.Ak1002DoNotAwaitOnGracefulStop, awaitExpression.GetLocation());
             ctx.ReportDiagnostic(diagnostic);
-        }, SyntaxKind.InvocationExpression);
+        }, SyntaxKind.AwaitExpression);
     }
 }

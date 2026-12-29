@@ -24,19 +24,19 @@ public class MustNotUseVoidAsyncDelegateInDslActorReceiveAnalyzer()
         context.RegisterSyntaxNodeAction(ctx =>
         {
             var inv = (InvocationExpressionSyntax)ctx.Node;
-            if(ctx.SemanticModel.GetSymbolInfo(inv.Expression).Symbol is not IMethodSymbol method)
+            if (inv.GetInvocationName() is not (null or "Receive"))
+                return;
+
+            if (ctx.SemanticModel.GetSymbolInfo(inv.Expression, ctx.CancellationToken).Symbol is not IMethodSymbol method)
                 return;
 
             if (method.IsGenericMethod)
                 method = method.OriginalDefinition;
             
-            var compilation = context.Compilation;
-
-
-            if (!akkaContext.AkkaCore.Actor.Dsl.IActorDsl.Receive.Any(m => ReferenceEquals(method, m)))
+            if (!akkaContext.AkkaCore.Actor.Dsl.IActorDsl.Receive.ContainsReference(method))
                 return;
 
-            var actionSymbol = compilation.GetTypeByMetadataName("System.Action`2");
+            var actionSymbol = ctx.Compilation.GetTypeByMetadataName("System.Action`2");
             
             var index = 0;
             foreach (var p in method.Parameters)
@@ -65,7 +65,7 @@ public class MustNotUseVoidAsyncDelegateInDslActorReceiveAnalyzer()
                 return;
             }
             // method‐group: look up symbol
-            if (ctx.SemanticModel.GetSymbolInfo(argExpr).Symbol is IMethodSymbol { IsAsync: true, ReturnsVoid: true })
+            if (ctx.SemanticModel.GetSymbolInfo(argExpr, ctx.CancellationToken).Symbol is IMethodSymbol { IsAsync: true, ReturnsVoid: true })
             {
                 ctx.ReportDiagnostic(Diagnostic.Create(RuleDescriptors.Ak2004MustNotUseVoidAsyncDelegateInDslActorReceive, argExpr.GetLocation()));
             }

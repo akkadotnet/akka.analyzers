@@ -31,15 +31,19 @@ public class ShouldNotUseReceiveAsyncWithoutAsyncLambdaAnalyzer(): AkkaDiagnosti
                 return;
             
             // Get the method argument that matches a lambda expression of Func<T, Task>
-            var lambdaArg = invocationExpr.ArgumentList.Arguments
-                .FirstOrDefault(arg => 
-                    arg.Expression is LambdaExpressionSyntax expr 
-                    && IsFuncOfTTask(semanticModel.GetTypeInfo(expr).ConvertedType));
+            LambdaExpressionSyntax? lambdaExpr = null;
+            foreach (var argument in invocationExpr.ArgumentList.Arguments)
+            {
+                if (argument.Expression is LambdaExpressionSyntax expr &&
+                    IsFuncOfTTask(semanticModel.GetTypeInfo(expr, ctx.CancellationToken).ConvertedType))
+                {
+                    lambdaExpr = expr;
+                    break;
+                }
+            }
 
-            if (lambdaArg is null)
+            if (lambdaExpr is null)
                 return;
-
-            var lambdaExpr = (LambdaExpressionSyntax)lambdaArg.Expression;
             
             // first case, lambda expression is not prefixed with the `async` keyword.
             // We will assume that the user is doing a proper thing and not just returning a `Task.CompletedTask`

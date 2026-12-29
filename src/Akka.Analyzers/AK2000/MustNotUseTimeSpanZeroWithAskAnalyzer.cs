@@ -21,36 +21,56 @@ public class MustNotUseTimeSpanZeroWithAskAnalyzer()
         Guard.AssertIsNotNull(context);
         Guard.AssertIsNotNull(akkaContext);
 
-        context.RegisterSyntaxNodeAction(ctx =>
+        context.RegisterSyntaxNodeAction(static ctx =>
         {
             var invocationExpr = (InvocationExpressionSyntax)ctx.Node;
+            if (invocationExpr.GetInvocationName() is not (null or "Ask"))
+                return;
 
-            if (ctx.SemanticModel.GetSymbolInfo(invocationExpr).Symbol is IMethodSymbol { Name: "Ask" } methodSymbol &&
-                methodSymbol.Parameters.Any(p => p.Type.ToString() == "System.TimeSpan?"))
-                foreach (var argument in invocationExpr.ArgumentList.Arguments)
-                    if (ctx.SemanticModel.GetTypeInfo(argument.Expression).Type is INamedTypeSymbol argType &&
-                        argType.ConstructedFrom.ToString() == "System.TimeSpan")
-                    {
-                        if (argument.Expression is MemberAccessExpressionSyntax { Name.Identifier.ValueText: "Zero" })
-                        {
-                            var diagnostic = Diagnostic.Create(RuleDescriptors.Ak2000DoNotUseZeroTimeoutWithAsk,
-                                argument.GetLocation());
-                            ctx.ReportDiagnostic(diagnostic);
-                        }
-                        else if (argument.Expression is IdentifierNameSyntax identifierName)
-                        {
-                            var symbol = ctx.SemanticModel.GetSymbolInfo(identifierName).Symbol;
-                            if (symbol is ILocalSymbol
-                                {
-                                    HasConstantValue: true, ConstantValue: not null
-                                } localSymbol && localSymbol.ConstantValue.Equals(TimeSpan.Zero))
-                            {
-                                var diagnostic = Diagnostic.Create(RuleDescriptors.Ak2000DoNotUseZeroTimeoutWithAsk,
-                                    argument.GetLocation());
-                                ctx.ReportDiagnostic(diagnostic);
-                            }
-                        }
-                    }
+            if (ctx.SemanticModel.GetSymbolInfo(invocationExpr, ctx.CancellationToken).Symbol is not IMethodSymbol { Name: "Ask" } method ||
+                !HasNullableTimeSpanParameter(method))
+                return;
+
+            foreach (var argument in invocationExpr.ArgumentList.Arguments)
+            {
+                var expression = argument.Expression;
+                if (expression is not (MemberAccessExpressionSyntax { Name.Identifier.ValueText: "Zero" } or IdentifierNameSyntax))
+                    continue;
+
+                var type = ctx.SemanticModel.GetTypeInfo(expression, ctx.CancellationToken).Type;
+                if (!IsTimeSpan(type))
+                    continue;
+
+                if (expression is IdentifierNameSyntax identifier)
+                {
+                    var symbol = ctx.SemanticModel.GetSymbolInfo(identifier, ctx.CancellationToken).Symbol;
+                    if (symbol is not ILocalSymbol { HasConstantValue: true, ConstantValue: TimeSpan value } || value != TimeSpan.Zero)
+                        continue;
+                }
+
+                ctx.ReportDiagnostic(Diagnostic.Create(RuleDescriptors.Ak2000DoNotUseZeroTimeoutWithAsk, argument.GetLocation()));
+            }
         }, SyntaxKind.InvocationExpression);
     }
+
+    private static bool HasNullableTimeSpanParameter(IMethodSymbol method)
+    {
+        foreach (var parameter in method.Parameters)
+        {
+            if (parameter.Type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable &&
+                IsTimeSpan(nullable.TypeArguments[0]))
+                return true;
+        }
+
+        return false;
+    }
+
+    private static bool IsTimeSpan(ITypeSymbol? type) => type is INamedTypeSymbol
+    {
+        Name: nameof(TimeSpan),
+        TypeKind: TypeKind.Struct,
+        Arity: 0,
+        ContainingType: null,
+        ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true }
+    };
 }
