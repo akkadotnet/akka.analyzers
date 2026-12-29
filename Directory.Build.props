@@ -45,7 +45,7 @@
     <When Condition="$(MSBuildProjectName.Contains('.Tests'))">
       <ItemGroup>
         <!-- Download packages referenced by ReferenceAssembliesHelper -->
-        <PackageDownload Include="Akka.Cluster.Sharding" Version="[1.5.15]" />
+        <PackageDownload Include="Akka.Cluster.Sharding" Version="[1.5.15];[1.6.0-rc.1]" />
       </ItemGroup>
     </When>
   </Choose>

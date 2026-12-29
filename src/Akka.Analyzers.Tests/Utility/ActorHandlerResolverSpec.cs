@@ -13,9 +13,21 @@ public class ActorHandlerResolverSpec
 {
     private static async Task<List<ActorHandlerBinding>> ResolveAsync(string source, string methodName)
     {
-        var (_, tree, model, akkaContext) = await ResolverTestHarness.CompileAsync(source);
-        var inv = ResolverTestHarness.FindInvocation(tree, methodName);
-        return ActorHandlerResolver.Resolve(inv, model, akkaContext).ToList();
+        List<ActorHandlerBinding>? first = null;
+        await ReferenceAssembliesHelper.ForEachVersionAsync(async version =>
+        {
+            var (_, tree, model, akkaContext) = await ResolverTestHarness.CompileAsync(source, version);
+            var inv = ResolverTestHarness.FindInvocation(tree, methodName);
+            var bindings = ActorHandlerResolver.Resolve(inv, model, akkaContext).ToList();
+
+            // Callers check the first version's bindings in detail, so the others have to match it.
+            first ??= bindings;
+            Assert.Equal(first.Select(Describe), bindings.Select(Describe));
+        });
+        return first!;
+
+        static string Describe(ActorHandlerBinding b) =>
+            $"{b.Kind} {b.Lambda} {b.AnonymousMethod} {b.MethodGroup?.ToDisplayString()}";
     }
 
     // ------------- Family 1: ReceiveActor handlers -------------

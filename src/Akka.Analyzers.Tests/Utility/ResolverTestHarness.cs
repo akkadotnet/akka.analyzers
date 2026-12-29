@@ -13,7 +13,7 @@ namespace Akka.Analyzers.Tests.Utility;
 
 /// <summary>
 /// Constructs an in-memory <see cref="CSharpCompilation"/> with Akka.NET references resolved
-/// via the same <see cref="ReferenceAssembliesHelper.CurrentAkka"/> the analyzer tests use.
+/// for one of the <see cref="ReferenceAssembliesHelper.All"/> versions the analyzer tests use.
 /// Provides direct access to <see cref="SemanticModel"/> + <see cref="SyntaxTree"/> for
 /// utility-level tests that want to call resolver/extension methods without going through
 /// <see cref="AkkaVerifier{TAnalyzer}"/>.
@@ -21,9 +21,11 @@ namespace Akka.Analyzers.Tests.Utility;
 public static class ResolverTestHarness
 {
     public static async Task<(Compilation Compilation, SyntaxTree Tree, SemanticModel SemanticModel, AkkaContext AkkaContext)>
-        CompileAsync(string source)
+        CompileAsync(string source, AkkaTestVersion version)
     {
-        var refs = await ReferenceAssembliesHelper.CurrentAkka
+        Guard.AssertIsNotNull(version);
+
+        var refs = await version.References
             .ResolveAsync(LanguageNames.CSharp, CancellationToken.None);
 
         var tree = CSharpSyntaxTree.ParseText(source);

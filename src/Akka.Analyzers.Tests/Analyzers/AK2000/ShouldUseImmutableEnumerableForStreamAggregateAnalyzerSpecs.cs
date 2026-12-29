@@ -4,6 +4,7 @@
 //  </copyright>
 // -----------------------------------------------------------------------
 
+using Akka.Analyzers.Tests.Utility;
 using Microsoft.CodeAnalysis;
 using Xunit.Abstractions;
 using Verify = Akka.Analyzers.Tests.Utility.AkkaVerifier<Akka.Analyzers.ShouldUseImmutableEnumerableForStreamAggregateAnalyzer>;
@@ -73,7 +74,8 @@ public class ShouldUseImmutableEnumerableForStreamAggregateAnalyzerSpecs
             }
             """;
 
-        return Verify.VerifyAnalyzer(source, Verify.Diagnostic().WithLocation(0));
+        // ByteString was removed in Akka.NET 1.6
+        return Verify.VerifyAnalyzer(ReferenceAssembliesHelper.Akka15, source, Verify.Diagnostic().WithLocation(0));
     }
 
     public static IEnumerable<object[]> SuccessCases => new[]

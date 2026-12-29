@@ -83,31 +83,34 @@ public sealed class InvocationFilterSpecs
             }
             """;
 
-        var (compilation, _, _, context) = await ResolverTestHarness.CompileAsync(source);
-        Assert.True(context.HasAkkaPersistenceInstalled);
-        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
-
-        var analyzers = ImmutableArray.Create<DiagnosticAnalyzer>(
-            new MustNotAwaitGracefulStopInsideReceiveAsyncAnalyzer(),
-            new ShouldNotCallPersistInsideLoopAnalyzer(),
-            new ShouldNotUseSystemToCreateChildActorsAnalyzer(),
-            new MustNotUseVoidAsyncDelegateInReceiveActorReceiveAnalyzer(),
-            new MustNotUseVoidAsyncDelegateInDslActorReceiveAnalyzer(),
-            new MustNotUseVoidAsyncDelegateInReceivePersistentActorCommandAnalyzer());
-        var diagnostics = await compilation.WithAnalyzers(analyzers).GetAnalyzerDiagnosticsAsync();
-        var actual = diagnostics.OrderBy(d => d.Location.SourceSpan.Start)
-            .Select(d => (d.Id, source.Substring(d.Location.SourceSpan.Start, d.Location.SourceSpan.Length)));
-
-        Assert.Equal(new[]
+        await ReferenceAssembliesHelper.ForEachVersionAsync(async version =>
         {
-            ("AK1002", "await Self.@GracefulStop(TimeSpan.Zero)"),
-            ("AK2003", "async x => await Task.Yield()"),
-            ("AK2003", "async s => await Task.Yield()"),
-            ("AK1008", "system.@ActorOf<Child>()"),
-            ("AK2004", "async (x, ctx) => await Task.Yield()"),
-            ("AK2005", "async x => await Task.Yield()"),
-            ("AK1006", "this.@Persist<int>(i, x => { })"),
-            ("AK1006", "@PersistAsync(i, x => { })")
-        }, actual);
+            var (compilation, _, _, context) = await ResolverTestHarness.CompileAsync(source, version);
+            Assert.True(context.HasAkkaPersistenceInstalled);
+            Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+
+            var analyzers = ImmutableArray.Create<DiagnosticAnalyzer>(
+                new MustNotAwaitGracefulStopInsideReceiveAsyncAnalyzer(),
+                new ShouldNotCallPersistInsideLoopAnalyzer(),
+                new ShouldNotUseSystemToCreateChildActorsAnalyzer(),
+                new MustNotUseVoidAsyncDelegateInReceiveActorReceiveAnalyzer(),
+                new MustNotUseVoidAsyncDelegateInDslActorReceiveAnalyzer(),
+                new MustNotUseVoidAsyncDelegateInReceivePersistentActorCommandAnalyzer());
+            var diagnostics = await compilation.WithAnalyzers(analyzers).GetAnalyzerDiagnosticsAsync();
+            var actual = diagnostics.OrderBy(d => d.Location.SourceSpan.Start)
+                .Select(d => (d.Id, source.Substring(d.Location.SourceSpan.Start, d.Location.SourceSpan.Length)));
+
+            Assert.Equal(new[]
+            {
+                ("AK1002", "await Self.@GracefulStop(TimeSpan.Zero)"),
+                ("AK2003", "async x => await Task.Yield()"),
+                ("AK2003", "async s => await Task.Yield()"),
+                ("AK1008", "system.@ActorOf<Child>()"),
+                ("AK2004", "async (x, ctx) => await Task.Yield()"),
+                ("AK2005", "async x => await Task.Yield()"),
+                ("AK1006", "this.@Persist<int>(i, x => { })"),
+                ("AK1006", "@PersistAsync(i, x => { })")
+            }, actual);
+        });
     }
 }
