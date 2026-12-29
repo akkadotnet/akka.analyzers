@@ -12,6 +12,25 @@ public class MustNotUseTimeSpanZeroWithAskAnalyzerSpecs
 {
     public static readonly TheoryData<string> SuccessCases = new()
     {
+        """
+        public static class Calls
+        {
+            public static void Ask(System.TimeSpan timeout) { }
+            public static void Ask(System.TimeSpan message, Other.System.TimeSpan? timeout) { }
+            public static void Ask(Other.System.TimeSpan message, System.TimeSpan? timeout) { }
+            public static void Call()
+            {
+                Ask(System.TimeSpan.Zero);
+                Ask(System.TimeSpan.Zero, null);
+                Ask(Other.System.TimeSpan.Zero, null);
+            }
+        }
+        namespace Other.System
+        {
+            public struct TimeSpan { public static TimeSpan Zero; }
+        }
+        """,
+
         // Explicit non-zero TimeSpan
         @"using Akka.Actor;
         using System.Threading.Tasks;

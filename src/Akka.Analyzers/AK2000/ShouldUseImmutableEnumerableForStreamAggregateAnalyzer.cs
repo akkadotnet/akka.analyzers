@@ -42,9 +42,10 @@ public class ShouldUseImmutableEnumerableForStreamAggregateAnalyzer()
     private static void AnalyzeInvocationExpression(SyntaxNodeAnalysisContext ctx, AkkaContext akkaContext)
     {
         var invocationExpr = (InvocationExpressionSyntax)ctx.Node;
-        var semanticModel = ctx.SemanticModel;
-        
-        if (semanticModel.GetSymbolInfo(invocationExpr).Symbol is not IMethodSymbol methodSymbol)
+        if (invocationExpr.GetInvocationName() is not (null or "Aggregate" or "AggregateAsync" or "RunAggregate" or "RunAggregateAsync"))
+            return;
+
+        if (ctx.SemanticModel.GetSymbolInfo(invocationExpr, ctx.CancellationToken).Symbol is not IMethodSymbol methodSymbol)
             return;
 
         // Check if this is an aggregate method from any of the Streams contexts
@@ -164,8 +165,14 @@ public class ShouldUseImmutableEnumerableForStreamAggregateAnalyzer()
 
         // Allow IImmutable* interfaces from System.Collections.Immutable
         if (typeSymbol is INamedTypeSymbol namedType &&
-            namedType.ContainingNamespace.ToDisplayString() == "System.Collections.Immutable" &&
-            namedType.Name.StartsWith("IImmutable", StringComparison.Ordinal))
+            namedType.Name.StartsWith("IImmutable", StringComparison.Ordinal) &&
+            namedType.ContainingNamespace is
+            {
+                Name: "Immutable",
+                ContainingNamespace.Name: "Collections",
+                ContainingNamespace.ContainingNamespace.Name: "System",
+                ContainingNamespace.ContainingNamespace.ContainingNamespace.IsGlobalNamespace: true
+            })
             return true;
 
         // Get the immutable collection types from the context

@@ -4,7 +4,6 @@
 //  </copyright>
 // -----------------------------------------------------------------------
 
-using System.Collections.Immutable;
 using Akka.Analyzers.Context;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -25,10 +24,13 @@ public class ShouldNotUseSystemToCreateChildActorsAnalyzer()
         context.RegisterSyntaxNodeAction(ctx =>
         {
             var invocationExpression = (InvocationExpressionSyntax)ctx.Node;
+            if (invocationExpression.GetInvocationName() is not (null or "ActorOf"))
+                return;
+
             var semanticModel = ctx.SemanticModel;
             
             // Get the member symbol from the invocation expression
-            if(semanticModel.GetSymbolInfo(invocationExpression.Expression).Symbol is not IMethodSymbol methodInvocationSymbol)
+            if (semanticModel.GetSymbolInfo(invocationExpression.Expression, ctx.CancellationToken).Symbol is not IMethodSymbol methodInvocationSymbol)
                 return;
             
             // Make sure we get the actual method if it's an extension method

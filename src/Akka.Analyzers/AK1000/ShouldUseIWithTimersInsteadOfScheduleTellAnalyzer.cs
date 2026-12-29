@@ -24,6 +24,10 @@ public class ShouldUseIWithTimersInsteadOfScheduleTellAnalyzer(): AkkaDiagnostic
         context.RegisterSyntaxNodeAction(ctx =>
         {
             var invocationExpr = (InvocationExpressionSyntax)ctx.Node;
+            if (invocationExpr.Expression is not MemberAccessExpressionSyntax memberAccessExpr ||
+                memberAccessExpr.Name.Identifier.ValueText is not ("ScheduleTellOnce" or "ScheduleTellRepeatedly"))
+                return;
+
             var semanticModel = ctx.SemanticModel;
             
             var classDeclaration = invocationExpr.FirstAncestorOrSelf<ClassDeclarationSyntax>();
@@ -36,19 +40,15 @@ public class ShouldUseIWithTimersInsteadOfScheduleTellAnalyzer(): AkkaDiagnostic
             if (classBase is null || !classBase.IsDerivedOrImplements(coreContext.Actor.ActorBaseType!))
                 return;
 
-            // invocation must be a member access expression
-            if (invocationExpr.Expression is not MemberAccessExpressionSyntax memberAccessExpr)
-                return;
-        
             // Get the member symbol from the invocation expression
-            if(semanticModel.GetSymbolInfo(memberAccessExpr).Symbol is not IMethodSymbol methodSymbol)
+            if (semanticModel.GetSymbolInfo(memberAccessExpr, ctx.CancellationToken).Symbol is not IMethodSymbol methodSymbol)
                 return;
         
             // Check if the method name is `ScheduleTellOnce` or `ScheduleTellRepeatedly`
             ArgumentSyntax? receiver = null;
             ArgumentSyntax? sender = null;
             var refSymbols = akkaContext.AkkaCore.Actor.ITellScheduler.ScheduleTellOnce;
-            if (refSymbols.Any(s => ReferenceEquals(methodSymbol, s)))
+            if (refSymbols.ContainsReference(methodSymbol))
             {
                 receiver = invocationExpr.ArgumentList.Arguments[1];
                 sender = invocationExpr.ArgumentList.Arguments[3];
@@ -56,7 +56,7 @@ public class ShouldUseIWithTimersInsteadOfScheduleTellAnalyzer(): AkkaDiagnostic
             else
             {
                 refSymbols = akkaContext.AkkaCore.Actor.ITellScheduler.ScheduleTellRepeatedly;
-                if (refSymbols.Any(s => ReferenceEquals(methodSymbol, s)))
+                if (refSymbols.ContainsReference(methodSymbol))
                 {
                     receiver = invocationExpr.ArgumentList.Arguments[2];
                     sender = invocationExpr.ArgumentList.Arguments[4];

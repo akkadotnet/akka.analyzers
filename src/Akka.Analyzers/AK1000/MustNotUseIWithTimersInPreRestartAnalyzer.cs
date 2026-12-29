@@ -24,15 +24,18 @@ public class MustNotUseIWithTimersInPreRestartAnalyzer(): AkkaDiagnosticAnalyzer
         context.RegisterSyntaxNodeAction(ctx =>
         {
             var invocationExpr = (InvocationExpressionSyntax)ctx.Node;
+            if (invocationExpr.GetInvocationName() is not (null or "StartPeriodicTimer" or "StartSingleTimer"))
+                return;
+
             var semanticModel = ctx.SemanticModel;
 
-            if (semanticModel.GetSymbolInfo(invocationExpr).Symbol is not IMethodSymbol methodInvocationSymbol)
+            if (semanticModel.GetSymbolInfo(invocationExpr, ctx.CancellationToken).Symbol is not IMethodSymbol methodInvocationSymbol)
                 return;
             
             // Invocation expression must be either `ITimerScheduler.StartPeriodicTimer()` or `ITimerScheduler.StartSingleTimer()`
             var iWithTimers = akkaContext.AkkaCore.Actor.ITimerScheduler;
-            var refMethods = iWithTimers.StartPeriodicTimer.AddRange(iWithTimers.StartSingleTimer);
-            if (!methodInvocationSymbol.MatchesAny(refMethods))
+            if (!methodInvocationSymbol.MatchesAny(iWithTimers.StartPeriodicTimer) &&
+                !methodInvocationSymbol.MatchesAny(iWithTimers.StartSingleTimer))
                 return;
             
             // Grab the enclosing method declaration
@@ -46,7 +49,7 @@ public class MustNotUseIWithTimersInPreRestartAnalyzer(): AkkaDiagnosticAnalyzer
             
             // Method declaration must be `ActorBase.PreRestart()` or `ActorBase.AroundPreRestart()`
             var actorBase = akkaContext.AkkaCore.Actor.ActorBase;
-            refMethods = new[] { actorBase.PreRestart!, actorBase.AroundPreRestart! }.ToImmutableArray();
+            var refMethods = new[] { actorBase.PreRestart!, actorBase.AroundPreRestart! }.ToImmutableArray();
             if (!methodDeclarationSymbol.OverridesAny(refMethods))
                 return;
 
