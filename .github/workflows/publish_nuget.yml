@@ -4,18 +4,31 @@ on:
   push:
     tags:
       - '*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing release tag to build and publish (e.g. 0.4.0)'
+        required: true
+
+permissions:
+  contents: write # create the GitHub release
+  id-token: write # NuGet trusted publishing (OIDC)
 
 jobs:
   publish-nuget:
 
     name: publish-nuget
-    runs-on: ${{ matrix.os }}
-    strategy:
-      matrix:
-        os: [ubuntu-latest]
+    runs-on: ubuntu-latest
+    environment: publish # must match the nuget.org trusted publishing policy
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
 
     steps:
-    - uses: actions/checkout@v7.0.1
+    - name: "Checkout tag"
+      uses: actions/checkout@v7.0.1
+      with:
+        ref: refs/tags/${{ env.TAG }}
+
     - name: Setup .NET Core
       uses: actions/setup-dotnet@v6.1.0
       with:
@@ -27,10 +40,7 @@ jobs:
         ./build.ps1
 
     - name: Create Packages
-      run:  dotnet pack /p:PackageVersion=${{ github.ref_name }} -c Release -o ./output
-
-    - name: Push Packages
-      run: dotnet nuget push "output/*.nupkg" -k ${{ secrets.NUGET_KEY }} -s https://api.nuget.org/v3/index.json
+      run: dotnet pack "/p:PackageVersion=$TAG" -c Release -o ./output
 
     - name: "Extract latest release notes"
       shell: pwsh
@@ -43,21 +53,27 @@ jobs:
           $content | Set-Content RELEASE_NOTES_LATEST.md
         }
 
-    - name: release
-      uses: actions/create-release@v1.1.4
-      id: create_release
+    # The key from this step is short-lived, so log in right before pushing.
+    - name: "NuGet login (OIDC)"
+      uses: NuGet/login@v1.2.0
+      id: nuget-login
       with:
-        draft: false
-        prerelease: false
-        release_name: 'Akka.Analyzers ${{ github.ref_name }}'
-        tag_name: ${{ github.ref }}
-        body_path: RELEASE_NOTES_LATEST.md
-      env:
-        GITHUB_TOKEN: ${{ github.token }}
+        user: ${{ secrets.NUGET_USER }}
 
-    - name: Upload Release Asset
-      uses: AButler/upload-release-assets@v4.0.0
-      with:
-          repo-token: ${{ github.token }}
-          release-tag: ${{ github.ref_name }}
-          files: 'output/*.nupkg'
+    - name: Push Packages
+      env:
+        NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
+      run: dotnet nuget push "output/*.nupkg" -k "$NUGET_API_KEY" -s https://api.nuget.org/v3/index.json --skip-duplicate
+
+    - name: "Create GitHub release"
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        if gh release view "$TAG" > /dev/null 2>&1; then
+          echo "Release $TAG already exists, skipping."
+          exit 0
+        fi
+        # A tag with a suffix (0.4.0-beta1) is a pre-release, so it never becomes "Latest".
+        flags=()
+        if [[ "$TAG" == *-* ]]; then flags+=(--prerelease); fi
+        gh release create "$TAG" --verify-tag --title "Akka.Analyzers $TAG" --notes-file RELEASE_NOTES_LATEST.md "${flags[@]}" output/*.nupkg
