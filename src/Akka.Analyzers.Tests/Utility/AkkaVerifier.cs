@@ -41,18 +41,32 @@ public sealed class AkkaVerifier<TAnalyzer> where TAnalyzer : DiagnosticAnalyzer
         return VerifyAnalyzer(new[] { source }, diagnostics);
     }
 
+    /// <summary>
+    ///     Verifies against a single version of Akka.NET, for samples that can't compile against the others.
+    /// </summary>
+    public static Task VerifyAnalyzer(AkkaTestVersion version, string source, params DiagnosticResult[] diagnostics)
+    {
+        return RunAsync(references =>
+        {
+            var test = new AkkaTest(references) { TestCode = source };
+            test.ExpectedDiagnostics.AddRange(diagnostics);
+            return test;
+        }, version);
+    }
+
     public static Task VerifyAnalyzer(string[] sources, params DiagnosticResult[] diagnostics)
     {
         Guard.AssertIsNotNull(sources);
 
-        var test = new AkkaTest();
-#pragma warning disable CA1062
-        foreach (var source in sources)
-#pragma warning restore CA1062
-            test.TestState.Sources.Add(source);
+        return RunAsync(references =>
+        {
+            var test = new AkkaTest(references);
+            foreach (var source in sources)
+                test.TestState.Sources.Add(source);
 
-        test.ExpectedDiagnostics.AddRange(diagnostics);
-        return test.RunAsync();
+            test.ExpectedDiagnostics.AddRange(diagnostics);
+            return test;
+        });
     }
 
     public static Task VerifyCodeFix(string before, string after, string fixerActionKey,
@@ -61,14 +75,17 @@ public sealed class AkkaVerifier<TAnalyzer> where TAnalyzer : DiagnosticAnalyzer
         Guard.AssertIsNotNull(before);
         Guard.AssertIsNotNull(after);
 
-        var test = new AkkaTest
+        return RunAsync(references =>
         {
-            TestCode = before,
-            FixedCode = after,
-            CodeActionEquivalenceKey = fixerActionKey
-        };
-        test.TestState.ExpectedDiagnostics.AddRange(diagnostics);
-        return test.RunAsync();
+            var test = new AkkaTest(references)
+            {
+                TestCode = before,
+                FixedCode = after,
+                CodeActionEquivalenceKey = fixerActionKey
+            };
+            test.TestState.ExpectedDiagnostics.AddRange(diagnostics);
+            return test;
+        });
     }
 
     public static Task VerifyCodeFix(
@@ -81,15 +98,18 @@ public sealed class AkkaVerifier<TAnalyzer> where TAnalyzer : DiagnosticAnalyzer
         Guard.AssertIsNotNull(before);
         Guard.AssertIsNotNull(after);
 
-        var test = new AkkaTest
+        return RunAsync(references =>
         {
-            TestCode = before,
-            FixedCode = after,
-            CodeActionEquivalenceKey = fixerActionKey, 
-        };
-        test.TestState.ExpectedDiagnostics.AddRange(diagnostics);
-        test.FixedState.ExpectedDiagnostics.AddRange(fixedDiagnostics);
-        return test.RunAsync();
+            var test = new AkkaTest(references)
+            {
+                TestCode = before,
+                FixedCode = after,
+                CodeActionEquivalenceKey = fixerActionKey, 
+            };
+            test.TestState.ExpectedDiagnostics.AddRange(diagnostics);
+            test.FixedState.ExpectedDiagnostics.AddRange(fixedDiagnostics);
+            return test;
+        });
     }
     
     public static Task VerifyCodeFix(
@@ -104,20 +124,29 @@ public sealed class AkkaVerifier<TAnalyzer> where TAnalyzer : DiagnosticAnalyzer
         Guard.AssertIsNotNull(before);
         Guard.AssertIsNotNull(after);
 
-        var test = new AkkaTest
+        return RunAsync(references =>
         {
-            TestCode = before,
-            FixedCode = after,
-            CodeActionEquivalenceKey = fixerActionKey, 
-            NumberOfIncrementalIterations = incrementalIterations,
-            CodeFixTestBehaviors = codeFixBehaviors
-        };
-        test.TestState.ExpectedDiagnostics.AddRange(diagnostics);
-        test.FixedState.ExpectedDiagnostics.AddRange(fixedDiagnostics);
-        return test.RunAsync();
+            var test = new AkkaTest(references)
+            {
+                TestCode = before,
+                FixedCode = after,
+                CodeActionEquivalenceKey = fixerActionKey, 
+                NumberOfIncrementalIterations = incrementalIterations,
+                CodeFixTestBehaviors = codeFixBehaviors
+            };
+            test.TestState.ExpectedDiagnostics.AddRange(diagnostics);
+            test.FixedState.ExpectedDiagnostics.AddRange(fixedDiagnostics);
+            return test;
+        });
     }
 
-    private sealed class AkkaTest() : TestBase(ReferenceAssembliesHelper.CurrentAkka);
+    private static Task RunAsync(Func<ReferenceAssemblies, AkkaTest> createTest, params AkkaTestVersion[] versions)
+    {
+        return ReferenceAssembliesHelper.ForEachVersionAsync(
+            version => createTest(version.References).RunAsync(), versions);
+    }
+
+    private sealed class AkkaTest(ReferenceAssemblies references) : TestBase(references);
 
     private class TestBase : CSharpCodeFixTest<TAnalyzer, EmptyCodeFixProvider, DefaultVerifier>
     {

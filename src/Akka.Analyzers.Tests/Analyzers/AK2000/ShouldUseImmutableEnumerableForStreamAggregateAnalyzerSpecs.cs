@@ -4,6 +4,7 @@
 //  </copyright>
 // -----------------------------------------------------------------------
 
+using Akka.Analyzers.Tests.Utility;
 using Microsoft.CodeAnalysis;
 using Xunit.Abstractions;
 using Verify = Akka.Analyzers.Tests.Utility.AkkaVerifier<Akka.Analyzers.ShouldUseImmutableEnumerableForStreamAggregateAnalyzer>;
@@ -51,6 +52,30 @@ public class ShouldUseImmutableEnumerableForStreamAggregateAnalyzerSpecs
             """;
 
         return Verify.VerifyAnalyzer(source, Verify.Diagnostic().WithLocation(0), Verify.Diagnostic().WithLocation(1));
+    }
+
+    [Fact]
+    public Task Should_AllowByteString_When_AggregatingBytes()
+    {
+        const string source = """
+            using System.Collections.Generic;
+            using Akka.IO;
+            using Akka.Streams;
+            using Akka.Streams.Dsl;
+
+            class Example
+            {
+                void Run(IMaterializer materializer)
+                {
+                    var source = Source.Single(ByteString.Empty);
+                    source.RunAggregate(ByteString.Empty, (acc, bytes) => acc + bytes, materializer);
+                    {|#0:source.RunAggregate(new List<ByteString>(), (acc, bytes) => acc, materializer)|};
+                }
+            }
+            """;
+
+        // ByteString was removed in Akka.NET 1.6
+        return Verify.VerifyAnalyzer(ReferenceAssembliesHelper.Akka15, source, Verify.Diagnostic().WithLocation(0));
     }
 
     public static IEnumerable<object[]> SuccessCases => new[]
