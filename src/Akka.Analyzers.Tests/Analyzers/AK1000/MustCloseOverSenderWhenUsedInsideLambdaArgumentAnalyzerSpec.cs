@@ -11,6 +11,30 @@ namespace Akka.Analyzers.Tests.Analyzers.AK1000;
 
 public class MustCloseOverSenderWhenUsedInsideLambdaArgumentAnalyzerSpec
 {
+    [Fact]
+    public Task Should_report_escaped_actor_properties_but_ignore_unrelated_properties()
+    {
+        return Verify.VerifyAnalyzer("""
+            using Akka.Actor;
+            using System.Threading.Tasks;
+
+            public sealed class MyActor : ReceiveActor
+            {
+                public MyActor()
+                {
+                    var other = new { Sender = Self };
+                    Task.Run(() =>
+                    {
+                        other.Sender.Tell("ok");
+                        {|#0:@Sender|}.Tell("message", {|#1:Context.@Self|});
+                    });
+                }
+            }
+            """,
+            Verify.Diagnostic().WithLocation(0).WithArguments("Sender"),
+            Verify.Diagnostic().WithLocation(1).WithArguments("Self"));
+    }
+
     public static readonly TheoryData<string> SuccessCases = new()
     {
         // ReceiveActor using ReceiveAsync with closed Sender

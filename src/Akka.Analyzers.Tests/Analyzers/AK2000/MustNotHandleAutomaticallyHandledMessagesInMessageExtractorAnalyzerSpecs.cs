@@ -11,6 +11,41 @@ namespace Akka.Analyzers.Tests.Analyzers.AK2000;
 
 public class MustNotHandleAutomaticallyHandledMessagesInMessageExtractorAnalyzerSpecs
 {
+    [Fact]
+    public Task Should_check_both_extractor_factory_lambdas()
+    {
+        return Verify.VerifyAnalyzer("""
+            using Akka.Cluster.Sharding;
+
+            public class Factory
+            {
+                public IMessageExtractor Build() => HashCodeMessageExtractor.@Create(10,
+                    m => ({|#0:m as ShardingEnvelope|})?.EntityId,
+                    m => m is {|#1:ShardingEnvelope e|} ? e : m);
+            }
+            """, Verify.Diagnostic().WithLocation(0), Verify.Diagnostic().WithLocation(1));
+    }
+
+    [Fact]
+    public Task Should_check_each_pattern_once_in_partial_extractor_helpers()
+    {
+        return Verify.VerifyAnalyzer("""
+            using Akka.Cluster.Sharding;
+
+            public partial class Extractor : HashCodeMessageExtractor
+            {
+                public Extractor() : base(10) { }
+                public override string EntityId(object message) => GetId(message);
+            }
+
+            public partial class Extractor
+            {
+                private string GetId(object message) =>
+                    message is {|#0:ShardingEnvelope e|} ? e.EntityId : ({|#1:message as ShardingEnvelope|})?.EntityId;
+            }
+            """, Verify.Diagnostic().WithLocation(0), Verify.Diagnostic().WithLocation(1));
+    }
+
 	public static readonly TheoryData<string> SuccessCases = new()
 	{
 """

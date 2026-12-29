@@ -19,6 +19,40 @@ public class ShouldUseImmutableEnumerableForStreamAggregateAnalyzerSpecs
         Output = output;
     }
 
+    [Fact]
+    public Task Should_IdentifyInheritedEnumerables_When_AggregatesUseDifferentSeedTypes()
+    {
+        const string source = """
+            using System.Collections.Generic;
+            using System.Collections.Immutable;
+            using Akka.Streams;
+            using Akka.Streams.Dsl;
+
+            interface ILeft : IEnumerable<int> { }
+            interface IRight : IEnumerable<int> { }
+            interface IValues : ILeft, IRight { }
+            abstract class Values : List<int>, IValues { }
+            sealed class Derived : Values { }
+
+            class Example
+            {
+                void Aggregate() { }
+
+                void Run(IValues values)
+                {
+                    var source = Source.Single(1);
+                    Aggregate();
+                    source.Aggregate(ImmutableList<int>.Empty, (acc, x) => acc.Add(x));
+                    {|#0:source.Aggregate(values, (acc, x) => acc)|};
+                    source.Aggregate(ImmutableArray<int>.Empty, (acc, x) => acc.Add(x));
+                    {|#1:source.Aggregate(new Derived(), (acc, x) => acc)|};
+                }
+            }
+            """;
+
+        return Verify.VerifyAnalyzer(source, Verify.Diagnostic().WithLocation(0), Verify.Diagnostic().WithLocation(1));
+    }
+
     public static IEnumerable<object[]> SuccessCases => new[]
     {
         new object[]

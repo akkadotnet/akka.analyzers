@@ -94,13 +94,17 @@ public class MustCloseOverSenderWhenUsedInsideLambdaArgumentAnalyzer()
             if (node.Expression is not LambdaExpressionSyntax lambdaExpression)
                 return default;
 
-            // The argument must be an argument of a method invocation
-            var invocationExpression = node.Ancestors().OfType<InvocationExpressionSyntax>().FirstOrDefault();
+            // Only lambdas referencing Self or Sender can produce a diagnostic.
+            if (!lambdaExpression.Body.DescendantNodesAndSelf().Any(static n =>
+                    n is IdentifierNameSyntax { Identifier.ValueText: "Self" or "Sender" }))
+                return default;
+
+            var invocationExpression = node.FirstAncestorOrSelf<InvocationExpressionSyntax>();
             if (invocationExpression is null)
                 return default;
 
             // Get the method symbol of the invocation
-            if (_semanticModel.GetSymbolInfo(invocationExpression).Symbol is not IMethodSymbol methodSymbol)
+            if (_semanticModel.GetSymbolInfo(invocationExpression, _cancellationToken).Symbol is not IMethodSymbol methodSymbol)
                 return default;
             
             // Skip lambda arguments passed into `ReceiveAsync` and `ReceiveAnyAsync`, these are fine.
@@ -198,10 +202,10 @@ public class MustCloseOverSenderWhenUsedInsideLambdaArgumentAnalyzer()
         {
             switch (expression)
             {
-                case IdentifierNameSyntax identifier:
+                case IdentifierNameSyntax { Identifier.ValueText: "Self" or "Sender" } identifier:
                 {
                     // Make sure that identifier is a property
-                    if (_semanticModel.GetSymbolInfo(identifier).Symbol is not IPropertySymbol propertySymbol)
+                    if (_semanticModel.GetSymbolInfo(identifier, _cancellationToken).Symbol is not IPropertySymbol propertySymbol)
                         return default;
 
                     // Property is equal to `ActorBase.Self` or `ActorBase.Sender`
@@ -217,10 +221,10 @@ public class MustCloseOverSenderWhenUsedInsideLambdaArgumentAnalyzer()
                     return default;
                 }
                 
-                case MemberAccessExpressionSyntax actorContextMemberAccess:
+                case MemberAccessExpressionSyntax { Name.Identifier.ValueText: "Self" or "Sender" } actorContextMemberAccess:
                 {
                     // Make sure that member access is a property
-                    if (_semanticModel.GetSymbolInfo(actorContextMemberAccess).Symbol is not IPropertySymbol propertySymbol)
+                    if (_semanticModel.GetSymbolInfo(actorContextMemberAccess, _cancellationToken).Symbol is not IPropertySymbol propertySymbol)
                         return default;
 
                     // Property is equal to `IActorContext.Self` or `IActorContext.Sender`

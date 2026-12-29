@@ -200,20 +200,22 @@ internal static class CodeAnalysisExtensions
         if (SymbolEqualityComparer.Default.Equals(typeSymbol, baseSymbol))
             return true;
         
-        // Check interfaces directly implemented by the type
-        foreach (var interfaceType in typeSymbol.AllInterfaces)
+        // AllInterfaces already includes interfaces inherited through base types and other interfaces.
+        if (baseSymbol is { TypeKind: TypeKind.Interface })
         {
-            if (IsDerivedOrImplements(interfaceType, baseSymbol))
-                return true;
+            foreach (var interfaceType in typeSymbol.AllInterfaces)
+            {
+                if (SymbolEqualityComparer.Default.Equals(interfaceType, baseSymbol))
+                    return true;
+            }
+
+            return false;
         }
 
-        // Recursively check base types
-        var baseType = typeSymbol.BaseType;
-        while (baseType != null)
+        for (var baseType = typeSymbol.BaseType; baseType != null; baseType = baseType.BaseType)
         {
-            if(IsDerivedOrImplements(baseType, baseSymbol))
+            if (SymbolEqualityComparer.Default.Equals(baseType, baseSymbol))
                 return true;
-            baseType = baseType.BaseType;
         }
 
         return false;
@@ -232,24 +234,12 @@ internal static class CodeAnalysisExtensions
     }
     
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static bool OverridesAny(this IMethodSymbol methodSymbol, IReadOnlyCollection<IMethodSymbol> refMethods)
-    {
-        if (!methodSymbol.IsOverride)
-            return false;
-        
-        while (methodSymbol.OverriddenMethod != null)
-            methodSymbol = methodSymbol.OverriddenMethod;
-
-        return methodSymbol.MatchesAny(refMethods);
-    }
-    
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static bool MatchesAny(this IMethodSymbol methodSymbol, IReadOnlyCollection<IMethodSymbol> refMethods)
+    public static bool MatchesAny(this IMethodSymbol methodSymbol, ImmutableArray<IMethodSymbol> refMethods)
     {
         while (!ReferenceEquals(methodSymbol, methodSymbol.ConstructedFrom))
             methodSymbol = methodSymbol.ConstructedFrom;
 
-        return refMethods.Any(m => ReferenceEquals(m, methodSymbol));
+        return refMethods.ContainsReference(methodSymbol);
     }
 
 }

@@ -4,6 +4,7 @@
 //  </copyright>
 // -----------------------------------------------------------------------
 
+using System.Collections.Immutable;
 using Akka.Analyzers.Context;
 using Akka.Analyzers.Context.Streams;
 using Akka.Analyzers.Context.System;
@@ -33,42 +34,30 @@ public class ShouldUseImmutableEnumerableForStreamAggregateAnalyzer()
         Guard.AssertIsNotNull(context);
         Guard.AssertIsNotNull(akkaContext);
 
-        context.RegisterSyntaxNodeAction(ctx =>
+        // Share symbols across concurrent callbacks for this compilation, resolving only what we use.
+        var aggregateMethods = new Lazy<ImmutableArray<IMethodSymbol>>(akkaContext.AkkaStreams.GetAllAggregateMethods);
+        var immutableTypes = new Lazy<ImmutableArray<INamedTypeSymbol>>(akkaContext.SystemCollectionsImmutable.GetAllImmutableCollectionTypes);
+        context.RegisterSyntaxNodeAction(AnalyzeInvocationExpression, SyntaxKind.InvocationExpression);
+
+        void AnalyzeInvocationExpression(SyntaxNodeAnalysisContext ctx)
         {
-            AnalyzeInvocationExpression(ctx, akkaContext);
-        }, SyntaxKind.InvocationExpression);
-    }
+            var invocationExpr = (InvocationExpressionSyntax)ctx.Node;
+            if (invocationExpr.GetInvocationName() is not (null or "Aggregate" or "AggregateAsync" or "RunAggregate" or "RunAggregateAsync"))
+                return;
 
-    private static void AnalyzeInvocationExpression(SyntaxNodeAnalysisContext ctx, AkkaContext akkaContext)
-    {
-        var invocationExpr = (InvocationExpressionSyntax)ctx.Node;
-        if (invocationExpr.GetInvocationName() is not (null or "Aggregate" or "AggregateAsync" or "RunAggregate" or "RunAggregateAsync"))
-            return;
+            if (ctx.SemanticModel.GetSymbolInfo(invocationExpr, ctx.CancellationToken).Symbol is not IMethodSymbol methodSymbol ||
+                !IsAggregateMethod(methodSymbol, aggregateMethods.Value))
+                return;
 
-        if (ctx.SemanticModel.GetSymbolInfo(invocationExpr, ctx.CancellationToken).Symbol is not IMethodSymbol methodSymbol)
-            return;
+            var zeroParameterType = GetZeroParameterType(methodSymbol);
+            if (zeroParameterType == null || !IsEnumerable(zeroParameterType, akkaContext) ||
+                IsImmutableEnumerable(zeroParameterType, immutableTypes))
+                return;
 
-        // Check if this is an aggregate method from any of the Streams contexts
-        if (!IsAggregateMethod(methodSymbol, akkaContext))
-            return;
-
-        // Get the zero parameter type by checking the method signature
-        var zeroParameterType = GetZeroParameterType(methodSymbol);
-        if (zeroParameterType == null)
-            return;
-        
-        // Check if the zero parameter type is an enumerable
-        if (!IsEnumerable(zeroParameterType, akkaContext))
-            return;
-
-        // Check if the enumerable is immutable
-        if (IsImmutableEnumerable(zeroParameterType, akkaContext))
-            return;
-
-        // Report diagnostic - the enumerable is mutable
-        ctx.ReportDiagnostic(Diagnostic.Create(
-            RuleDescriptors.Ak2007MustUseImmutableEnumerableForStreamAggregate,
-            invocationExpr.GetLocation()));
+            ctx.ReportDiagnostic(Diagnostic.Create(
+                RuleDescriptors.Ak2007MustUseImmutableEnumerableForStreamAggregate,
+                invocationExpr.GetLocation()));
+        }
     }
 
     private static ITypeSymbol? GetZeroParameterType(IMethodSymbol methodSymbol)
@@ -128,7 +117,7 @@ public class ShouldUseImmutableEnumerableForStreamAggregateAnalyzer()
         return null;
     }
 
-    private static bool IsAggregateMethod(IMethodSymbol methodSymbol, AkkaContext akkaContext)
+    private static bool IsAggregateMethod(IMethodSymbol methodSymbol, ImmutableArray<IMethodSymbol> aggregateMethods)
     {
         var originalMethod = methodSymbol;
         // For static methods, we need to check ReducedFrom to get the original method
@@ -143,7 +132,13 @@ public class ShouldUseImmutableEnumerableForStreamAggregateAnalyzer()
         var genericMethod = originalMethod.OriginalDefinition;
 
         // Check if this method is any of the aggregate methods from our contexts (compare generic definitions)
-        return akkaContext.AkkaStreams.GetAllAggregateMethods().Any(m => SymbolEqualityComparer.Default.Equals(genericMethod, m.OriginalDefinition));
+        foreach (var method in aggregateMethods)
+        {
+            if (SymbolEqualityComparer.Default.Equals(genericMethod, method.OriginalDefinition))
+                return true;
+        }
+
+        return false;
     }
 
     // Update IsEnumerable to use the extension methods
@@ -157,7 +152,7 @@ public class ShouldUseImmutableEnumerableForStreamAggregateAnalyzer()
                typeSymbol.IsDerivedOrImplements(iEnumerableGenericType);
     }
 
-    private static bool IsImmutableEnumerable(ITypeSymbol typeSymbol, AkkaContext akkaContext)
+    private static bool IsImmutableEnumerable(ITypeSymbol typeSymbol, Lazy<ImmutableArray<INamedTypeSymbol>> immutableTypes)
     {
         // Allow string as an immutable enumerable
         if (typeSymbol.SpecialType == SpecialType.System_String)
@@ -175,11 +170,7 @@ public class ShouldUseImmutableEnumerableForStreamAggregateAnalyzer()
             })
             return true;
 
-        // Get the immutable collection types from the context
-        var immutableCollectionTypes = akkaContext.SystemCollectionsImmutable.GetAllImmutableCollectionTypes();
-        
-        // Check if the type is any of the immutable collection types
-        return immutableCollectionTypes.Any(immutableType => 
-            SymbolEqualityComparer.Default.Equals(typeSymbol.OriginalDefinition, immutableType));
+        return typeSymbol.OriginalDefinition is INamedTypeSymbol definition &&
+               immutableTypes.Value.Contains(definition, SymbolEqualityComparer.Default);
     }
 } 
